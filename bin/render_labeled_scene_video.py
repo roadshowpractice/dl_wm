@@ -70,8 +70,10 @@ def main(argv: list[str] | None = None) -> int:
             label_clip(clip_path, scene_num, seg_path)
             escaped_path = str(seg_path).replace("'", "'\\''")
             lines.append(f"file '{escaped_path}'")
+        order = [record["clip_id"] for record in records]
         if args.reverse_then_forward:
             lines = lines[::-1] + lines
+            order = order[::-1] + order
         concat_list.write_text("\n".join(lines))
 
         rendered = tmp_path / "rendered.mp4"
@@ -82,6 +84,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         # Keep a previously completed video if encoding fails.
         rendered.replace(output)
+        receipt = tmp_path / "order.json"
+        receipt.write_text(json.dumps({"operator": "Σ", "clip_order": order}, ensure_ascii=False, indent=2) + "\n")
+        receipt.replace(output.with_suffix(".order.json"))
 
     print(f"written: {output}")
     return 0

@@ -81,6 +81,24 @@ Dry run mode:
 python bin/call_router.py "<media-url>" --dry-run
 ```
 
+### Task presets
+
+Pass a JSON task preset with `--tasks` to use the router for downloads and scene processing.
+
+```bash
+python bin/call_router.py "<media-url>" --tasks conf/full-enchilada.json
+bin/wrappers/dllink --list urls.txt --tasks conf/captioned-audio-turns.json
+```
+
+- `download-watermark-transcribe.json` prepares the source and full-video captions.
+- `captioned-visual-scenes.json` adds a visual split and captioned scene clips.
+- `captioned-audio-turns.json` adds an audio-turn split and captioned turn clips.
+- `full-enchilada.json` builds both sets of captioned clips and both reverse compilations.
+
+Each preset contains a `default_tasks` map of Boolean switches. Omitted keys are disabled. Set `render_visual_commutator` or `render_audio_commutator` to true to add one pass in original scene order after the reverse pass. Each clip plays forward, and the adjacent `.order.json` file records the full Σ clip order.
+
+Use `--process-only` with an existing registered video, or `--dry-run` to preview work. The router reuses current outputs across presets. Explicit presets have separate queue completion records keyed by their enabled tasks. The launcher uses the Micromamba environment at `~/micromamba/envs/dl_wm` by default. Set `DL_WM_ENV_DIR` to the path of another prepared environment.
+
 ## Manual watermark (no metadata JSON required)
 
 When you already have a local video file and want to watermark it without downloader sidecar metadata, use:

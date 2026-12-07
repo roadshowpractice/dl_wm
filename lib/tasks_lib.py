@@ -169,7 +169,7 @@ def extend_metadata_with_task_output(params: dict) -> dict:
         return {"updated_metadata": None}
 
 
-def find_url_json(url, metadata_dir="./metadata"):
+def find_url_json(url, metadata_dir="./metadata", *, repair_index=True):
     """
     Find metadata for a URL using metadata/index.jsonl when present.
     If the index is missing or stale, fall back to scanning metadata files and
@@ -238,7 +238,8 @@ def find_url_json(url, metadata_dir="./metadata"):
                 continue
 
             if data.get("url") == url:
-                upsert_metadata_index(metadata_path, data)
+                if repair_index:
+                    upsert_metadata_index(metadata_path, data)
                 logger.info(f"✅ URL found during fallback scan: {metadata_path}")
                 return metadata_path, data
     except OSError as e:

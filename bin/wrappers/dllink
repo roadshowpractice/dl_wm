@@ -1,101 +1,34 @@
 #!/usr/bin/env bash
-# dllink — run the dl_wm pipeline (download -> watermark -> transcript, per conf/default_tasks.json)
-#
-#   dllink                      the first link in ~/Downloads/link.md
-#   dllink URL                  that one link
-#   dllink --list FILE          every link in FILE, one at a time            (added 2026-10-04)
-#
-# One link:  output in dl_wm/outputs/<today>/, log in ~/Desktop/claude/<today>/dllink_<time>.log
-#
-# --list FILE: one URL per line (anything after # is ignored, blank lines skipped).
-#   - waits a random 60-180 s between links (gentle on Instagram); DLLINK_GAP="MIN MAX" changes it
-#   - each link gets its own log:   ~/Desktop/claude/<today>/dllink_list_<time>/<shortcode>.log
-#   - running tally:                ~/Desktop/claude/<today>/dllink_list_<time>/_progress.log
-#   - finished links are written to FILE.done; running the same command again skips them,
-#     so Ctrl-C is safe and a re-run carries on. Failed links are NOT marked done (re-run retries them).
-#   - one failed link doesn't stop the list; a USB drive that isn't writable does (checked before each link).
 set -euo pipefail
 
-REPO=~/Documents/repos/dl_wm
-# activate the dl_wm conda env for real (cad = conda activate dl_wm, from
-# ~/.bash_aliases) — yt-dlp needs the env's deno to solve YouTube's
-# n-challenge, and without an activated env every YouTube fetch 403s
-set +u
-source ~/miniforge3/etc/profile.d/conda.sh
-shopt -s expand_aliases
-source ~/.bash_aliases
-cad
-set -u
-PY=python
-LINKFILE=~/Downloads/link.md
-
-# outputs/ -> ~/boner_vault/dl_wm_outputs on the laptop disk since 2026-10-07 (the UBUNTU 26_0 USB failed;
-# the old auto-mount step was removed). The drive_check below still proves outputs/ is writable.
-
-logdir=~/Desktop/claude/$(date +%F)
+REPO=$(dirname "$(dirname "$(dirname "$(realpath "$0")")")")
+ENV_DIR=${DL_WM_ENV_DIR:-"$HOME/micromamba/envs/dl_wm"}
+export PATH="$ENV_DIR/bin:$PATH"
+PY="$ENV_DIR/bin/python"
+logdir="$HOME/Desktop/claude/$(date +%F)"
 mkdir -p "$logdir"
 
-# Don't trust the drive: prove outputs/ can be written (test file written, read back, deleted).
-# Checked once here and again before every link in --list mode.   (added 2026-10-04)
-drive_check() { (cd "$REPO" && "$PY" -m lib.drive_check >/dev/null); }
-if ! (cd "$REPO" && "$PY" -m lib.drive_check); then
-  echo "STOPPED: the USB drive for outputs/ isn't writable (see above). Nothing was run."; exit 1
-fi
-
-# ---------- --list FILE (added 2026-10-04) ----------
-if [ "${1:-}" = "--list" ]; then
-  list=$(realpath "${2:?usage: dllink --list FILE}")
-  done_file="$list.done"
-  touch "$done_file"
+if [[ ${1:-} == --list ]]; then
+  if [[ $# -lt 2 ]]; then
+    echo 'Usage: dllink --list FILE [--tasks FILE]' >&2
+    exit 2
+  fi
+  rundir=$(mktemp -d "$logdir/dllink_list_XXXXXXXX")
+  echo "Logs: $rundir"
   read -r gap_min gap_max <<< "${DLLINK_GAP:-60 180}"
-  rundir="$logdir/dllink_list_$(date +%H%M%S)"
-  mkdir -p "$rundir"
-  progress="$rundir/_progress.log"
-  mapfile -t urls < <(sed -e 's/#.*//' -e 's/[[:space:]]//g' "$list" | grep -E '^https?://' || true)
-  total=${#urls[@]}
-  say() { echo "$(date +%T) $*" | tee -a "$progress"; }
-  say "dllink --list $list: $total links, gap ${gap_min}-${gap_max}s, logs in $rundir"
-  cd "$REPO"
-  n=0; ran=0; ok=0; failed=0; skipped=0
-  for url in "${urls[@]}"; do
-    n=$((n + 1))
-    if grep -qxF "$url" "$done_file"; then
-      skipped=$((skipped + 1)); continue
-    fi
-    if [ "$ran" -gt 0 ]; then
-      wait=$((gap_min + RANDOM % (gap_max - gap_min + 1)))
-      say "    waiting ${wait}s"
-      sleep "$wait"
-    fi
-    if ! drive_check; then
-      say "STOPPED at [$n/$total]: the USB drive for outputs/ stopped being writable. Re-run once it's back."
-      exit 1
-    fi
-    code=$(basename "${url%/}")
-    say "[$n/$total] $url"
-    ran=$((ran + 1))
-    if "$PY" bin/call_router.py "$url" > "$rundir/$code.log" 2>&1; then
-      echo "$url" >> "$done_file"; ok=$((ok + 1)); say "    ok"
-    else
-      failed=$((failed + 1)); say "    FAILED (see $rundir/$code.log)"
-    fi
-  done
-  say "finished: $ok ok, $failed failed, $skipped already done (from $done_file)"
-  exit 0
+  exec "$PY" "$REPO/bin/dllink_queue.py" --gap-min "$gap_min" --gap-max "$gap_max" --log-dir "$rundir" "$@"
 fi
 
-# ---------- one link (unchanged) ----------
-log="$logdir/dllink_$(date +%H%M%S).log"
-url="${1:-}"
-if [ -z "$url" ]; then
-  [ -f "$LINKFILE" ] || { echo "no URL given and $LINKFILE not found"; exit 1; }
-  url=$(grep -oE 'https?://[^ )>]+' "$LINKFILE" | head -1)
+if [[ -z ${1:-} ]]; then
+  linkfile="$HOME/Downloads/link.md"
+  url=$(grep -m1 -oE 'https?://[^ )>]+' "$linkfile")
+  set -- "$url"
 fi
-[ -n "$url" ] || { echo "no URL found in $LINKFILE"; exit 1; }
-
-echo "URL: $url"
-echo "log: $log"
-cd "$REPO"
-"$PY" bin/call_router.py "$url" 2>&1 | tee "$log"
-echo
-echo "done — outputs in $REPO/outputs/$(date +%F)/"
+check_drive=true
+for arg in "$@"; do
+  case "$arg" in --dry-run|--help|-h) check_drive=false ;; esac
+done
+if $check_drive; then
+  (cd "$REPO" && "$PY" -m lib.drive_check)
+fi
+"$PY" "$REPO/bin/call_router.py" "$@" 2>&1 | tee -a "$logdir/dllink_$(date +%H%M%S).log"

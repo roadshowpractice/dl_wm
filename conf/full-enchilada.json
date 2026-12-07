@@ -1,0 +1,18 @@
+{
+  "default_tasks": {
+    "perform_download": true,
+    "apply_watermark": true,
+    "extract_audio": true,
+    "generate_srt": true,
+    "split_scenes": true,
+    "caption_visual_clips": true,
+    "burn_visual_clip_captions": true,
+    "split_audio_turns": true,
+    "caption_audio_clips": true,
+    "burn_audio_clip_captions": true,
+    "render_visual_reverse": true,
+    "render_audio_reverse": true,
+    "render_visual_commutator": false,
+    "render_audio_commutator": false
+  }
+}
