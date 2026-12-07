@@ -52,6 +52,8 @@ def execute_tasks(task_config, url, to_process, dry_run=False):
 
         if not script:
             logging.warning("No script defined for task: {}".format(task))
+            if status is True:
+                failed += 1
             continue
 
         # Use URL for download; use file path for all others
@@ -64,6 +66,7 @@ def execute_tasks(task_config, url, to_process, dry_run=False):
                 logging.warning(
                     "Skipping task {}; script not found: {}".format(task, script_path)
                 )
+                failed += 1
                 continue
             if dry_run:
                 logging.info(
@@ -179,135 +182,153 @@ def wait_for_download_file(to_process, logger, timeout_seconds=90, poll_interval
     )
     return False
 
+def _print_metadata(found_file, found_data):
+    print("Found in: {}".format(found_file))
+    visible_fields = {
+        "video_title": found_data.get("video_title"),
+        "video_date": found_data.get("video_date"),
+        "uploader": found_data.get("uploader"),
+        "url": found_data.get("url"),
+        "default_tasks": found_data.get("default_tasks", {}),
+    }
+    print(json.dumps(visible_fields, indent=2))
+
+
+def _existing_media(found_data, logger, wait=True):
+    task_state = (found_data or {}).get("default_tasks", {})
+    media_path = task_state.get("perform_download") if isinstance(task_state, dict) else None
+    if not isinstance(media_path, str) or not media_path:
+        return None
+    if os.path.isfile(media_path):
+        return media_path
+    if wait and wait_for_download_file(media_path, logger):
+        return media_path
+    return None
+
+
+def download_stage(url, metadata_dir, logger):
+    """Ensure both the metadata record and downloaded media are available."""
+    found_file, found_data = find_url_json(url, metadata_dir=metadata_dir)
+    media_path = _existing_media(found_data, logger, wait=True)
+
+    # A completed metadata status can outlive media stored on a removed drive.
+    # Treat that as a cache miss and let the existing downloader recover it.
+    if not found_file or not media_path:
+        logger.info("📥 No completed download and local media; running downloader...")
+        if not run_my_existing_downloader(url, logger):
+            logger.error("❌ Downloader failed before metadata and local media were available.")
+            return None
+        found_file, found_data = find_url_json(url, metadata_dir=metadata_dir)
+        media_path = _existing_media(found_data, logger, wait=True)
+
+    if not found_file or not found_data or not media_path:
+        logger.error("❌ Download stage incomplete: metadata or local media is missing.")
+        return None
+    return found_file, found_data, media_path
+
+
+def process_stage(url, found_file, found_data, media_path, logger, dry_run=False):
+    """Run enabled post-download tasks using the existing metadata state."""
+    if not os.path.isfile(media_path):
+        logger.error("Input file does not exist: {}".format(media_path))
+        return 1
+
+    _print_metadata(found_file, found_data)
+    failed_tasks = 0
+    followups = carousel_followup_items(found_data, media_path)
+    first_is_image = is_image_media(found_data, media_path)
+
+    if first_is_image and found_data.get("default_tasks", {}).get("apply_watermark") is True:
+        # Photos get their own watermark step; the video one can't read stills.
+        if dry_run:
+            logger.info("[dry-run] would watermark photos: {}".format(found_file))
+        else:
+            logger.info("🚀 Watermarking photos -> bin/call_watermark_images.py")
+            result = subprocess.run(
+                [sys.executable, os.path.join(root_dir, "bin/call_watermark_images.py"), found_file], cwd=root_dir
+            )
+            if result.returncode != 0:
+                logger.error("❌ Photo watermark failed (exit {})".format(result.returncode))
+                failed_tasks += 1
+    if first_is_image and not followups:
+        if failed_tasks:
+            return 1
+        logger.info("Image media detected; download complete. Skipping video/audio pipeline.")
+        return 0
+
+    default_tasks = found_data.get("default_tasks", {})
+    if not default_tasks:
+        logger.warning("No 'default_tasks' section found in metadata.")
+        return 0
+
+    if first_is_image:
+        # Mixed carousel that opens on a photo: its video slides still run.
+        logger.info("First carousel item is an image; processing its video items only.")
+    else:
+        logger.info("🛠 Tasks to evaluate: {}".format(list(default_tasks.keys())))
+        failed_tasks += execute_tasks(default_tasks, url, media_path, dry_run)
+
+    for item_path in followups:
+        if not os.path.isfile(item_path):
+            logger.error("Carousel item missing on disk: {}".format(item_path))
+            failed_tasks += 1
+            continue
+        logger.info("🎞 Carousel item: {}".format(item_path))
+        item_tasks = item_task_state(found_data, item_path, write=not dry_run)
+        failed_tasks += execute_tasks(item_tasks, url, item_path, dry_run)
+
+    return 1 if failed_tasks else 0
+
+
 def main():
     try:
         os.chdir(root_dir)
-        dry_run = "--dry-run" in sys.argv
-        url_args = [arg for arg in sys.argv[1:] if not arg.startswith("--")]
-
-        if len(url_args) < 1:
-            print("Usage: python call_router.py <url> [--dry-run]")
-            sys.exit(1)
+        argv = sys.argv[1:]
+        dry_run = "--dry-run" in argv
+        download_only = "--download-only" in argv
+        process_only = "--process-only" in argv
+        if download_only and process_only:
+            print("Choose only one of --download-only or --process-only.")
+            return 2
+        url_args = [arg for arg in argv if arg not in ("--dry-run", "--download-only", "--process-only")]
+        if not url_args:
+            print("Usage: python call_router.py <url> [--dry-run|--download-only|--process-only]")
+            return 2
 
         raw_url = url_args[0].strip()
         vendor = detect_vendor(raw_url)
         url = canonicalize_vendor_url(vendor, raw_url) if vendor else raw_url
-
-        config = load_config()
+        load_config()
         logger = initialize_logging()
-
         if url != raw_url:
-            logger.info(
-                "🔗 Normalized URL for metadata matching: {} -> {}".format(raw_url, url)
-            )
+            logger.info("🔗 Normalized URL for metadata matching: {} -> {}".format(raw_url, url))
         app_config = load_app_config()
         metadata_dir = resolve_repo_path(app_config.get("metadata_dir", "./metadata"))
-        # Ensure metadata directory exists before searching index/files.
         os.makedirs(metadata_dir, exist_ok=True)
         logger.info("🔁 Task Router Started")
 
-        found_file, found_data = find_url_json(url, metadata_dir=metadata_dir)
-
-        perform_download_done = (
-            found_data.get("default_tasks", {}).get("perform_download")
-            if found_data
-            else None
-        )
-
-        # A recorded download whose file is gone (e.g. it lived on the UBUNTU 26_0 stick that died in Oct 2026)
-        # counts as not downloaded: fetch it again instead of failing on "Input file does not exist".
-        if (isinstance(perform_download_done, str) and not os.path.exists(perform_download_done)
-                and not wait_for_download_file(perform_download_done, logger)):
-            logger.info("📥 Recorded download is missing on disk ({}), downloading again".format(perform_download_done))
-            perform_download_done = None
-
-        if not found_file or not perform_download_done:
-            logger.info("📥 No completed download or metadata found — running downloader...")
-            download_success = run_my_existing_downloader(url, logger)
-            if not download_success:
-                logger.error(
-                    "❌ Downloader failed before metadata was generated. "
-                    "Fix downloader errors above, then rerun call_router."
-                )
-                return 1
+        if process_only:
             found_file, found_data = find_url_json(url, metadata_dir=metadata_dir)
-            perform_download_done = (
-                found_data.get("default_tasks", {}).get("perform_download")
-                if found_data
-                else None
-            )
-
-        if not found_data:
-            logger.error("❌ No metadata found after attempted download.")
-            return 1
-
-        print("Found in: {}".format(found_file))
-        visible_fields = {
-            "video_title": found_data.get("video_title"),
-            "video_date": found_data.get("video_date"),
-            "uploader": found_data.get("uploader"),
-            "url": found_data.get("url"),
-            "default_tasks": found_data.get("default_tasks", {}),
-        }
-        print(json.dumps(visible_fields, indent=2))
-
-        if isinstance(perform_download_done, str):
-            to_process = perform_download_done
-        else:
-            logger.error("Download task not completed and no output path recorded.")
-            return 1
-
-        if not wait_for_download_file(to_process, logger):
-            logger.error("Input file does not exist: {}".format(to_process))
-            return 1
-
-        failed_tasks = 0
-        followups = carousel_followup_items(found_data, to_process)
-        first_is_image = is_image_media(found_data, to_process)
-        if first_is_image and found_data.get("default_tasks", {}).get("apply_watermark") is True:
-            # Photos get their own watermark step; the video one can't read stills.
-            if dry_run:
-                logger.info("[dry-run] would watermark photos: {}".format(found_file))
-            else:
-                logger.info("🚀 Watermarking photos -> bin/call_watermark_images.py")
-                result = subprocess.run(
-                    [sys.executable, os.path.join(root_dir, "bin/call_watermark_images.py"), found_file], cwd=root_dir
-                )
-                if result.returncode != 0:
-                    logger.error("❌ Photo watermark failed (exit {})".format(result.returncode))
-                    failed_tasks += 1
-        if first_is_image and not followups:
-            if failed_tasks:
+            if not found_file or not found_data:
+                logger.error("❌ Process stage cannot find metadata; run the download stage first.")
                 return 1
-            logger.info(
-                "Image media detected; download complete. Skipping video/audio pipeline."
-            )
-            return
-
-        default_tasks = found_data.get("default_tasks", {})
-        if not default_tasks:
-            logger.warning("No 'default_tasks' section found in metadata.")
-            return
-
-        if first_is_image:
-            # Mixed carousel that opens on a photo: nothing to do for slide 1,
-            # but its video slides still go through the pipeline below.
-            logger.info("First carousel item is an image; processing its video items only.")
+            media_path = _existing_media(found_data, logger, wait=True)
+            if not media_path:
+                logger.error("❌ Process stage has no local media; returning failure for download recovery.")
+                return 1
         else:
-            logger.info("🛠 Tasks to evaluate: {}".format(list(default_tasks.keys())))
-            failed_tasks += execute_tasks(default_tasks, url, to_process, dry_run)
+            result = download_stage(url, metadata_dir, logger)
+            if not result:
+                return 1
+            found_file, found_data, media_path = result
 
-        for item_path in followups:
-            if not os.path.isfile(item_path):
-                logger.warning("Carousel item missing on disk, skipping: {}".format(item_path))
-                continue
-            logger.info("🎞 Carousel item: {}".format(item_path))
-            failed_tasks += execute_tasks(item_task_state(found_data, item_path, write=not dry_run), url, item_path, dry_run)
+        if download_only:
+            _print_metadata(found_file, found_data)
+            logger.info("✅ Download stage complete: metadata and local media are available.")
+            return 0
 
-        # Exit code (2026-10-04): non-zero when anything failed, so a caller such as
-        # `dllink --list` can tell a failed link from a finished one. Before this,
-        # main() always exited 0, even after logging an error.
-        return 1 if failed_tasks else 0
+        # Single-URL mode retains the original download -> processing behavior.
+        return process_stage(url, found_file, found_data, media_path, logger, dry_run)
 
     except Exception as e:
         logging.error("Unexpected error in main(): {}".format(e))

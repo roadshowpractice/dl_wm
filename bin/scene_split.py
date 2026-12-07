@@ -30,6 +30,8 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import csv
+import html
 import json
 import subprocess
 import sys
@@ -167,16 +169,16 @@ def write_gallery(
         for k, ri in enumerate(raw_indices):
             rs, re_ = raw_segments[ri]
             fname = f"{clip_id}{sub_label(k)}.jpg"
-            f = screenshots_dir / fname
             cells.append(
-                f'<div class="cell"><img src="file://{f}" loading="lazy">'
+                f'<div class="cell"><img src="{fname}" loading="lazy">'
                 f'<div class="cap">{fname} &mdash; {format_timestamp(rs)}-{format_timestamp(re_)}</div></div>'
             )
         group_html.append(
             f'<div class="group"><h4>{clip_id} &mdash; {format_timestamp(gs)}-{format_timestamp(ge)}{flicker_note}</h4>'
             f'<div class="grid">{"".join(cells)}</div></div>'
         )
-    html = f"""<!doctype html><html><head><meta charset="utf-8">
+    title = html.escape(title)
+    page = f"""<!doctype html><html><head><meta charset="utf-8">
 <title>{title}</title>
 <style>
 body{{background:#111;color:#eee;font-family:sans-serif;margin:0;padding:12px}}
@@ -190,7 +192,7 @@ body{{background:#111;color:#eee;font-family:sans-serif;margin:0;padding:12px}}
 {"".join(group_html)}
 </body></html>"""
     out = screenshots_dir / "gallery.html"
-    out.write_text(html)
+    out.write_text(page, encoding="utf-8")
     return out
 
 
@@ -211,6 +213,55 @@ def run(video: Path, out_dir: Path, fps: float, threshold: float, flicker_thresh
     raw_segments = raw_segments_from_scores(scores, duration, threshold)
     groups = merge_flicker_runs(raw_segments, flicker_threshold)
 
+    result = export_scenes(video, out_dir, raw_segments, groups)
+    # Sample frames are scratch, not a deliverable.
+    for f in frames_dir.glob("*"):
+        f.unlink()
+    frames_dir.rmdir()
+    return result
+
+
+def run_audio(video: Path, out_dir: Path, audio_dir: Path) -> SceneSplitResult:
+    import interview_characteristics
+
+    duration = ffprobe_duration(video)
+    table = audio_dir / "segments.tsv"
+    summary_path = audio_dir / "speakers.json"
+    summary = {}
+    if table.is_file() and summary_path.is_file():
+        try:
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            pass
+
+    turns = []
+    if summary:
+        with table.open(encoding="utf-8") as stream:
+            turns = list(csv.DictReader(stream, delimiter="\t"))
+    if (not turns or len(turns) != summary.get("turns")
+            or summary.get("input_sha256") != interview_characteristics.sha256_file(video)
+            or summary.get("start_seconds") != 0
+            or abs(summary.get("analysed_seconds", 0) - duration) > 1
+            or summary.get("speakers_assumed") != 2 or summary.get("seed") != 0):
+        args = [str(video), "--out", str(audio_dir), "--no-plot"]
+        srt = video.with_name(video.stem.removesuffix("_watermarked") + ".srt")
+        if srt.is_file():
+            args.extend(["--srt", str(srt)])
+        interview_characteristics.main(args)
+        with table.open(encoding="utf-8") as stream:
+            turns = list(csv.DictReader(stream, delimiter="\t"))
+
+    segments = [(float(turn["start_s"]), min(float(turn["end_s"]), duration)) for turn in turns]
+    if not segments or any(not 0 <= start < end for start, end in segments):
+        raise ValueError(f"No valid audio scene list in {table}")
+    groups = [(start, end, [index]) for index, (start, end) in enumerate(segments)]
+    return export_scenes(video, out_dir, segments, groups)
+
+
+def export_scenes(
+    video: Path, out_dir: Path, raw_segments: list[tuple[float, float]],
+    groups: list[tuple[float, float, list[int]]],
+) -> SceneSplitResult:
     clips_dir = out_dir / "clips"
     screenshots_dir = out_dir / "screenshots"
     clips_dir.mkdir(parents=True, exist_ok=True)
@@ -247,11 +298,6 @@ def run(video: Path, out_dir: Path, fps: float, threshold: float, flicker_thresh
         indent=2,
     ))
 
-    # frames_dir is scratch, not a deliverable - clean it up
-    for f in frames_dir.glob("*"):
-        f.unlink()
-    frames_dir.rmdir()
-
     return SceneSplitResult(groups, raw_segments, clips_dir, screenshots_dir, gallery)
 
 
@@ -259,6 +305,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("video", help="Video path (abs or repo-root-relative)")
     parser.add_argument("--out-dir", default=None, help="Output dir (default: <video_dir>/scene_clips)")
+    parser.add_argument("--audio-dir", type=Path, help="Use audio turns and keep analysis files in this directory")
     parser.add_argument("--fps", type=float, default=5.0, help="Sampling rate for diffing (default: 5)")
     parser.add_argument("--threshold", type=float, default=50.0, help="Mean-abs-diff cut threshold on a 0-255 scale, 64x64 grayscale (default: 50)")
     parser.add_argument(
@@ -278,9 +325,12 @@ def main(argv: list[str] | None = None) -> int:
     if not video.exists():
         print(f"Video not found: {video}", file=sys.stderr)
         return 1
-    out_dir = Path(args.out_dir).expanduser().resolve() if args.out_dir else video.parent / "scene_clips"
-
-    result = run(video, out_dir, args.fps, args.threshold, args.flicker_threshold)
+    default_dir = "audio_scene_clips" if args.audio_dir else "scene_clips"
+    out_dir = Path(args.out_dir).expanduser().resolve() if args.out_dir else video.parent / default_dir
+    if args.audio_dir:
+        result = run_audio(video, out_dir, args.audio_dir)
+    else:
+        result = run(video, out_dir, args.fps, args.threshold, args.flicker_threshold)
     print(f"scenes: {len(result.groups)} (from {len(result.raw_segments)} raw sub-frames)")
     print(f"clips: {result.clips_dir}")
     print(f"screenshots: {result.screenshots_dir}")

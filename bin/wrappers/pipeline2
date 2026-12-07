@@ -4,11 +4,12 @@
 #
 #   pipeline2 ID                  default = split + render reverse (scene numbers only, no subtitles)
 #   pipeline2 ID split            1  scene clips from the watermarked video          -> scene_clips/clips/, segments.json
-#   pipeline2 ID reverse          2+3 scene order + reverse-to-forward video          -> scene_clips/clips_labeled_reverse.mp4
+#   pipeline2 ID reverse          2+3 scenes in reverse order                        -> scene_clips/clips_labeled_reverse.mp4
+#   pipeline2 ID audio            audio turns + midpoint gallery + reverse then forward -> audio_scene_clips/
 #   options:
 #   pipeline2 ID forward          4  forward video                                    -> scene_clips/clips_labeled_forward.mp4
 #   pipeline2 ID commutator ORDER 5  joins the labeled videos, ORDER from F and R:
-#                                    FR = ABBA (forward then reverse), RFR = reverse . forward . reverse (10-22/23)
+#                                    RF = reverse then forward, FRRF = forward . reverse . reverse . forward
 #                                                                                     -> scene_clips/commutator_<ORDER>_<ID>_<time>.mp4
 #   pipeline2 ID srt              6a one SRT per clip (cut from the full SRT) + word histogram; read them before burning
 #   pipeline2 ID burn             6b burn each clip's SRT                              -> scene_clips/clips_burned/
@@ -18,13 +19,19 @@
 # Word histograms go to ~/Desktop/claude/<today>/pipeline2/.
 set -euo pipefail
 
-PY=~/miniforge3/envs/dl_wm/bin/python
-REPO=~/Documents/repos/dl_wm
+PY=${PIPELINE2_PYTHON:-$HOME/miniforge3/envs/dl_wm/bin/python}
+REPO=${PIPELINE2_REPO:-$HOME/Documents/repos/dl_wm}
 [ $# -ge 1 ] || { sed -n 2,18p "$0"; exit 1; }
 ID=$1; shift
-WM=$(ls -t ~/boner_vault/dl_wm_outputs/*/*"$ID"*/*_watermarked.mp4 2>/dev/null | grep -v burned | head -1 || true)
-[ -n "$WM" ] || { echo "No watermarked video for $ID yet: run dllink first."; exit 1; }
+WM=${PIPELINE2_WATERMARKED_VIDEO:-}
+if [ -z "$WM" ]; then
+  WM=$(ls -t ~/boner_vault/dl_wm_outputs/*/*"$ID"*/*_watermarked.mp4 2>/dev/null | grep -v burned | head -1 || true)
+fi
+[ -f "$WM" ] || { echo "No watermarked video for $ID yet: run dllink first."; exit 1; }
 DIR=$(dirname "$WM"); SRT="${WM%_watermarked.mp4}.srt"; SC="$DIR/scene_clips"
+if [[ "${1:-}" == audio || "${1:-}" == audio-split || "${*: -2}" == "--scene-set audio" ]]; then
+  SC="$DIR/audio_scene_clips"
+fi
 echo "video: $WM"; echo "clips: $SC"
 
 split() { (cd "$REPO" && $PY bin/scene_split.py "$WM" --out-dir "$SC"); }
@@ -47,15 +54,31 @@ case "${1:-}" in
   split; render reverse
   ;;
 split)   split ;;
+audio|audio-split)
+  mkdir -p "$SC"
+  (
+    flock -x 9
+    cd "$REPO"
+    OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 "$PY" bin/scene_split.py "$WM" \
+      --audio-dir "$DIR/audio_scene_split" --out-dir "$SC"
+    if [ "$1" = audio-split ]; then exit 0; fi
+    "$PY" bin/render_scene_cards.py "$SC"
+    "$PY" bin/render_labeled_scene_video.py "$SC" "$SC/scenes_forward.jsonl" \
+      "$SC/clips_labeled_reverse_forward.mp4" --reverse-then-forward
+  ) 9>"$SC/.pipeline2.lock"
+  ;;
 reverse) render reverse ;;
 forward) render forward ;;
 commutator)
   ORDER=${2:?usage: pipeline2 ID commutator FR|RFR|...  (F = forward, R = reverse)}
   [[ "$ORDER" =~ ^[FR]+$ ]] || { echo "ORDER is letters F and R only, e.g. FR or RFR"; exit 2; }
+  for direction in reverse forward; do
+    letter=${direction:0:1}
+    [[ "$ORDER" = *"${letter^^}"* ]] && render "$direction"
+  done
   list="$SC/commutator_${ORDER}_list.txt"; : > "$list"
   for ((i = 0; i < ${#ORDER}; i++)); do
     o=forward; [ "${ORDER:i:1}" = R ] && o=reverse
-    [ -f "$SC/clips_labeled_$o.mp4" ] || render $o
     printf "file '%s'\n" "clips_labeled_$o.mp4" >> "$list"
   done
   out="$SC/commutator_${ORDER}_${ID}_$(date +%H%M%S).mp4"
@@ -64,14 +87,19 @@ commutator)
   ;;
 srt)
   [ -f "$SRT" ] || { echo "No SRT at $SRT"; exit 1; }
-  [ -f "$SC/segments.json" ] || split
+  if [ ! -f "$SC/segments.json" ]; then
+    [ "$SC" = "$DIR/scene_clips" ] || { echo "Run pipeline2 $ID audio-split first."; exit 1; }
+    split
+  fi
   # one SRT per clip, cut out of the full-video SRT and shifted to start at 0 (same words as the full SRT)
   $PY - "$SRT" "$SC" <<'EOF'
 import json, re, sys
 from pathlib import Path
 srt, sc = Path(sys.argv[1]), Path(sys.argv[2])
 def sec(t): h, m, s = t.replace(",", ".").split(":"); return int(h) * 3600 + int(m) * 60 + float(s)
-def ts(x): x = max(0.0, x); return f"{int(x//3600):02}:{int(x%3600//60):02}:{int(x%60):02},{int(round((x-int(x))*1000))%1000:03}"
+def ts(x):
+    seconds, ms = divmod(max(0, round(x * 1000)), 1000)
+    return f"{seconds//3600:02}:{seconds//60%60:02}:{seconds%60:02},{ms:03}"
 cues = []
 for block in re.split(r"\n\s*\n", srt.read_text().strip()):
     lines = block.splitlines()
@@ -93,11 +121,15 @@ EOF
   ;;
 burn)
   mkdir -p "$SC/clips_burned"
-  for c in "$SC"/clips/clip_*.mp4; do
+  mapfile -t clip_ids < <("$PY" -c 'import json,sys; print("\n".join(row["clip_id"] for row in json.load(open(sys.argv[1]))))' "$SC/segments.json")
+  [ "${#clip_ids[@]}" -gt 0 ]
+  for clip_id in "${clip_ids[@]}"; do
+    c="$SC/clips/$clip_id.mp4"
     n=$(basename "$c" .mp4); s="$SC/subtitles/$n.srt"
     # placeholder-only SRT ("[  ]" = no speech, as long as the clip) has nothing to burn
     if [ -s "$s" ] && grep -vqE '^[0-9]+$|-->|^\[  \]$|^\s*$' "$s"; then
-      ffmpeg -v error -y -i "$c" -vf "subtitles='$s':fontsdir='$REPO/fonts'" -c:v libx264 -crf 18 -preset medium -c:a aac "$SC/clips_burned/$n.mp4"
+      ffmpeg -nostdin -v error -y -threads 2 -filter_threads 1 -i "$c" -vf "subtitles='$s':fontsdir='$REPO/fonts'" -c:v libx264 -crf 18 -preset medium -threads 2 -c:a aac "$SC/clips_burned/$n.tmp.mp4"
+      mv "$SC/clips_burned/$n.tmp.mp4" "$SC/clips_burned/$n.mp4"
     else
       cp "$c" "$SC/clips_burned/$n.mp4"   # no words in this clip
     fi

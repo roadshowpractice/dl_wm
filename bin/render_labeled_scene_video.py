@@ -42,6 +42,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("scene_dir", help="scene_split.py output dir (contains clips/)")
     parser.add_argument("scenes_jsonl", help="scenes_forward.jsonl or scenes_reverse.jsonl (or any reordering) — determines clip order")
     parser.add_argument("output", help="output video path")
+    parser.add_argument("--reverse-then-forward", action="store_true",
+                        help="Play the reversed scene list, then the original list")
     args = parser.parse_args(argv)
 
     scene_dir = Path(args.scene_dir).expanduser().resolve()
@@ -55,7 +57,8 @@ def main(argv: list[str] | None = None) -> int:
 
     records = [json.loads(l) for l in scenes_jsonl.read_text().splitlines() if l.strip()]
 
-    with tempfile.TemporaryDirectory() as tmp:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".render-", dir=output.parent) as tmp:
         tmp_path = Path(tmp)
         concat_list = tmp_path / "concat.txt"
         lines = []
@@ -65,15 +68,20 @@ def main(argv: list[str] | None = None) -> int:
             clip_path = clips_dir / f"{clip_id}.mp4"
             seg_path = tmp_path / f"seg_{i:03d}.mp4"
             label_clip(clip_path, scene_num, seg_path)
-            lines.append(f"file '{seg_path}'")
+            escaped_path = str(seg_path).replace("'", "'\\''")
+            lines.append(f"file '{escaped_path}'")
+        if args.reverse_then_forward:
+            lines = lines[::-1] + lines
         concat_list.write_text("\n".join(lines))
 
-        output.parent.mkdir(parents=True, exist_ok=True)
+        rendered = tmp_path / "rendered.mp4"
         subprocess.run(
             ["ffmpeg", "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list),
-             "-c", "copy", str(output), "-loglevel", "error"],
+             "-c", "copy", str(rendered), "-loglevel", "error"],
             check=True, stdin=subprocess.DEVNULL,
         )
+        # Keep a previously completed video if encoding fails.
+        rendered.replace(output)
 
     print(f"written: {output}")
     return 0
