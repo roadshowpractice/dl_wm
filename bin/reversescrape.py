@@ -563,10 +563,17 @@ def account_of(f):
 
 
 async def main_async(args, out, say):
-    from playwright.async_api import async_playwright
-    tl = open(out / f"{args.username}_timeline.jsonl", "w", encoding="utf-8")
     summary = {"username": args.username, "started_utc": iso(time.time()), "end": None,
                "first_post": None, "posts": 0, "date_mismatches": [], "cookies_used": []}
+    cands = cookie_candidates(args, say)
+    if not cands:
+        say("Preflight failed: no eligible Instagram session; 0 requests sent.")
+        summary.update(end="preflight_failed", finished_utc=iso(time.time()),
+                       requests=0, walked_to=None)
+        return summary
+
+    from playwright.async_api import async_playwright
+    tl = open(out / f"{args.username}_timeline.jsonl", "w", encoding="utf-8")
     seen = set()
     st = {"until": datetime.strptime(args.until, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
           if args.until else time.time()}
@@ -587,9 +594,6 @@ async def main_async(args, out, say):
                 summary["date_mismatches"].append(r["shortcode"])
                 say(f"  DATE MISMATCH {r['shortcode']}: taken_at {iso(r['taken_at'])}, id says {iso(r['id_time'])}")
 
-    cands = cookie_candidates(args, say)
-    if not cands:
-        say("no logged-in Instagram cookie file found")
     requests = 0
     async with async_playwright() as p:
         for k, cf in enumerate(cands):
@@ -692,6 +696,9 @@ def main():
     (out / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False))
     say(f"done: {summary['posts']} posts, {summary['requests']} requests, {summary['end']}; "
         f"{len(summary['date_mismatches'])} date mismatches")
+    log.close()
+    if summary["end"] == "preflight_failed":
+        sys.exit(1)
 
 
 if __name__ == "__main__":

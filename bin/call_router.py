@@ -303,6 +303,8 @@ SCENE_TASKS = {
     "render_audio_reverse": ("audio", "reverse"),
     "render_visual_commutator": ("visual", "commutator"),
     "render_audio_commutator": ("audio", "commutator"),
+    "render_audio_canvas": ("audio", "canvas"),
+    "render_visual_canvas": ("visual", "canvas"),
 }
 
 
@@ -391,6 +393,19 @@ def run_preset(tasks, state, metadata_path, media, logger, dry_run):
             outputs, inputs, receipt = srt_files, [manifest, subtitles], folder / "subtitles"
         elif mode == "burn":
             outputs, inputs, receipt = burned, [manifest, *clips, *srt_files], folder / "clips_burned"
+        elif mode == "canvas":
+            receipt = folder / "midpoint_gallery" / "index.json"
+            pages = []
+            if receipt.is_file():
+                try:
+                    pages = [receipt.parent / page["file"] for page in json.loads(receipt.read_text())["pages"]]
+                except (ValueError, KeyError, TypeError):
+                    pass
+            screenshots = [
+                folder / "screenshots" / raw["screenshot"]
+                for row in rows for raw in (row.get("raw") or [{"screenshot": f'{row["clip_id"]}.jpg'}])
+            ]
+            outputs, inputs = ([receipt, *pages] if pages else []), [manifest, *screenshots]
         else:
             outputs, inputs, receipt = [render, render.with_suffix(".order.json")], [manifest, *burned], render
         if mode == "burn":
@@ -400,13 +415,13 @@ def run_preset(tasks, state, metadata_path, media, logger, dry_run):
             )
         else:
             fresh = bool(names) and current(outputs, inputs)
-        if kind not in invalidated and fresh:
+        if fresh and (mode == "canvas" or kind not in invalidated):
             logger.info("Reuse %s: %s", task, receipt)
         else:
             logger.info("%s %s", "Would run" if dry_run else "Run", task)
             invalidated.add(kind)
             missing = [str(path) for path in inputs if not path.is_file()]
-            if mode in ("burn", "reverse", "commutator") and not names:
+            if mode in ("burn", "reverse", "commutator", "canvas") and not names:
                 missing.append(f"scene list in {manifest}")
             if missing:
                 detail = ", ".join(missing[:3])

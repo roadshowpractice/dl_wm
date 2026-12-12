@@ -95,6 +95,8 @@ bin/wrappers/dllink --list urls.txt --tasks conf/captioned-audio-turns.json
 - `captioned-audio-turns.json` adds an audio-turn split and captioned turn clips.
 - `full-enchilada.json` builds both sets of captioned clips and both reverse compilations.
 
+The visual and audio presets also generate a labeled `midpoint_gallery/` beside each selected scene manifest. Each full sheet has 24 frames. Portrait sheets use eight columns and landscape sheets use six.
+
 Each preset contains a `default_tasks` map of Boolean switches. Omitted keys are disabled. Set `render_visual_commutator` or `render_audio_commutator` to true to add one pass in original scene order after the reverse pass. Each clip plays forward, and the adjacent `.order.json` file records the full Σ clip order.
 
 Use `--process-only` with an existing registered video, or `--dry-run` to preview work. The router reuses current outputs across presets. Explicit presets have separate queue completion records keyed by their enabled tasks. The launcher uses the Micromamba environment at `~/micromamba/envs/dl_wm` by default. Set `DL_WM_ENV_DIR` to the path of another prepared environment.

@@ -6,6 +6,7 @@
     "generate_srt": true,
     "split_scenes": true,
     "caption_visual_clips": true,
-    "burn_visual_clip_captions": true
+    "burn_visual_clip_captions": true,
+    "render_visual_canvas": true
   }
 }

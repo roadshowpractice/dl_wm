@@ -13,6 +13,8 @@
     "render_visual_reverse": true,
     "render_audio_reverse": true,
     "render_visual_commutator": false,
-    "render_audio_commutator": false
+    "render_audio_commutator": false,
+    "render_audio_canvas": true,
+    "render_visual_canvas": true
   }
 }

@@ -6,6 +6,7 @@
     "generate_srt": true,
     "split_audio_turns": true,
     "caption_audio_clips": true,
-    "burn_audio_clip_captions": true
+    "burn_audio_clip_captions": true,
+    "render_audio_canvas": true
   }
 }

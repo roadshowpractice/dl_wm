@@ -7,6 +7,7 @@
 #   pipeline2 ID reverse          2+3 scenes in reverse order                        -> scene_clips/clips_labeled_reverse.mp4
 #   pipeline2 ID audio            audio turns + midpoint gallery + reverse then forward -> audio_scene_clips/
 #   pipeline2 ID audio-split      audio turns and midpoint gallery only
+#   pipeline2 ID canvas           labeled midpoint contact sheet
 #   pipeline2 ID commutator      reverse order followed by original order
 #   Add --scene-set audio to target audio clips for captions and compilations.
 #   options:
@@ -65,6 +66,7 @@ case "${1:-}" in
   split; render reverse
   ;;
 split)   split ;;
+canvas) "$PY" "$REPO/bin/render_scene_cards.py" "$SC" --canvas ;;
 audio|audio-split)
   mkdir -p "$SC"
   (
