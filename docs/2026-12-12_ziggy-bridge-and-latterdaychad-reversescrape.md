@@ -245,3 +245,10 @@ the run; no interpretation beyond counts:
   2026-12-12 and placed in the repo working tree uncommitted; committing
   is Justin's decision. A copy is kept in Ziggy's workspace under the
   laptop-bridge goal.
+
+## Addendum, evening Dec 12: publication route
+
+- Identified Chadverse material was NOT submitted again for Facebook/Meta public-share review, per Justin boundary. Anonymized page committed backfire-tracking ff42654; push to AntMerrill denied (Perl72 no write; Muse integration repo not selected; Justin declined phone login).
+- Ziggy forked to Perl72/backfire-tracking, pushed branch chadverse-extended, opened AntMerrill/backfire-tracking PR #1, enabled Pages on fork. Live: perl72.github.io/backfire-tracking/chadverse-extended.html (anonymized), chadverse-extended-identified.html (identified, 4e6cb2e), rigid-grid-2.html (paper continuation, e363a8e, then b5a03b9 twins/owner-blind-spot/operator history, timeline figure, cards, Ziggy credited openly as robot author at Justin direction).
+- Chad-focused library imported into Chadverse space: 21 backfire-tracking documents, exclusion by lack of Chad focus.
+- Justin casting recorded: Chad is case in point, an M4 robot in his designation; twins p1/p2 were door in, owner blind spot was hole, then group/operator, notation changed as ideas imposed on data.
