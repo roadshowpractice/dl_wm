@@ -206,11 +206,18 @@ Computed by Ziggy from `latterdaychad_timeline.jsonl` immediately after
 the run; no interpretation beyond counts:
 
 - 146 posts, 2026-10-16…2026-12-12 (UTC dates).
-- **`timballard89` appears zero times as collaborator and zero times in
-  caption credits across all 146 posts.** (Last confirmed joint-header
-  Chad+Ballard post remains 2026-09-19, `DdePda4xyAK`, from the 2026-12-11
-  logged-out check; recent ties were Ballard-side caption mentions on
-  2026-12-01/03/08, which a Chad-grid scrape would not show.)
+- **CORRECTION (2026-12-12 ~17:35 PT, same day): the first version of this
+  section wrongly said `timballard89` appeared zero times in the capture.
+  That count checked only the collaborators and credits fields and missed
+  the owner field — Instagram's owner blind spot (§7 mask note). Correct
+  count: exactly one Ballard-owned post sits in Chad's grid in this
+  window: 2026-11-30 20:14:29 UTC (12:14 PT), shortcode `DgYPELoBm2x`,
+  owner `timballard89`, collaborators [`latterdaychad`], no credits. The
+  same post is in the 2026-12-06 Ballard reverse capture. This supersedes
+  the 2026-12-11 logged-out finding that the last confirmed joint post was
+  2026-09-19 (`DdePda4xyAK`); the Nov 30 post was not visible in the
+  logged-out check. Ballard-side caption mentions on 2026-12-01/03/08 are
+  separate and would not show in a Chad-grid scrape.**
 - Collaborator counts (posts where the account is listed; note Instagram
   leaves a post's owner off its own collaborator list, so
   `latterdaychad: 25` marks posts owned by others sitting in his grid):
