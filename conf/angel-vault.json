@@ -1,0 +1,10 @@
+{
+  "_comment": "Angel Vault project context. Forensic grade: provenance on every item, allegations attributed, nothing by accident. Established 2026-12-14 (Justin + Ziggy).",
+  "project": "angel_vault",
+  "vault_dir": "outputs/angel_vault",
+  "folders": ["ownership", "money", "lawsuits", "ballard-connection", "treatment-of-people", "queue"],
+  "standard": "forensic",
+  "provenance_required": ["source URL or document", "date/time retrieved", "retrieved by whom", "tool/command used", "sha256 of files", "shown vs alleged, attributed"],
+  "context_file": "CONTEXT.md",
+  "never_mix_with": ["caviezel_vault", "latterdaychad"]
+}
